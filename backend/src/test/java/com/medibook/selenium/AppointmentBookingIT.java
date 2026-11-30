@@ -15,6 +15,7 @@ import org.junit.jupiter.api.TestMethodOrder;
 import org.junit.jupiter.api.MethodOrderer;
 
 import org.openqa.selenium.By;
+import org.openqa.selenium.ElementClickInterceptedException;
 import org.openqa.selenium.JavascriptExecutor;
 import org.openqa.selenium.TimeoutException;
 import org.openqa.selenium.WebDriver;
@@ -51,6 +52,9 @@ class AppointmentBookingIT {
     private static final By TOAST = By.cssSelector(".toast");
 
     private static final By DOCTOR_CARDS = By.cssSelector(".doctor-card");
+
+    private static final By VIEW_PROFILE_BUTTON =
+            By.xpath(".//div[contains(@class,'doctor-card-foot')]//button[contains(normalize-space(),'View profile')]");
 
     private static final By DATE_INPUT = By.cssSelector(".doctor-modal .slot-heading input[type='date']");
 
@@ -304,12 +308,28 @@ class AppointmentBookingIT {
 
             WebElement doctorCard = driver.findElements(DOCTOR_CARDS).get(doctorIndex);
 
-            String doctorName = doctorCard.getText();
+            String doctorName = doctorCard.findElement(By.cssSelector(".doctor-card-info h3")).getText();
 
-            doctorCard.click();
+            // Only the card's "View profile" button opens the doctor modal,
+            // so click that button rather than the card itself.
+            WebElement viewProfileButton = doctorCard.findElement(VIEW_PROFILE_BUTTON);
+
+            ((JavascriptExecutor) driver).executeScript(
+                    "arguments[0].scrollIntoView({block: 'center'});", viewProfileButton);
+
+            wait.until(ExpectedConditions.elementToBeClickable(viewProfileButton));
+
+            try {
+                viewProfileButton.click();
+            } catch (ElementClickInterceptedException exception) {
+                // A toast can briefly overlap the button; click it via JavaScript.
+                ((JavascriptExecutor) driver).executeScript("arguments[0].click();", viewProfileButton);
+            }
 
             wait.until(ExpectedConditions.visibilityOfElementLocated(
                     By.cssSelector(".doctor-modal")));
+
+            System.out.println("Opened profile of " + doctorName + " via View profile button.");
 
             for (int dayOffset = 0; dayOffset < 14; dayOffset++) {
 
