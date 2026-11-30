@@ -93,7 +93,7 @@ $env:Path = "$env:JAVA_HOME\bin;$env:Path"
 mvn -Pselenium verify
 ```
 
-The Selenium profile runs the JUnit unit tests and the `*IT` browser tests in Chrome. `AppointmentBookingIT` logs in as the patient, opens each doctor via the card's **View profile** button, and books the first available slot. Selenium Manager resolves the matching ChromeDriver. Override the frontend URL with `mvn -Pselenium -Dmedibook.baseUrl=http://localhost:5173 verify` if needed. Frontend production compilation uses `cd frontend && npm install && npm run build`.
+The Selenium profile runs the JUnit unit tests and the `*IT` browser tests in Chrome. `AppointmentBookingIT` logs in as the patient, asks the API which doctor has free slots (earliest date first), opens **View all doctors**, clicks that doctor's **View profile** button and books the first free slot, so it never opens a doctor without slots. If the UI calls the API directly (`VITE_API_URL`), the test detects it; override with `-Dmedibook.apiUrl=http://host:port/api`. Selenium Manager resolves the matching ChromeDriver. Override the frontend URL with `mvn -Pselenium -Dmedibook.baseUrl=http://localhost:5173 verify` if needed. Frontend production compilation uses `cd frontend && npm install && npm run build`.
 
 ## API outline
 - `POST /api/auth/register`, `POST /api/auth/login`, `POST /api/auth/logout`

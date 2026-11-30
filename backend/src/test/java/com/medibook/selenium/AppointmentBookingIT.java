@@ -2,9 +2,17 @@
 package com.medibook.selenium;
 
 import java.net.HttpURLConnection;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
 import java.net.URL;
 import java.time.Duration;
 import java.time.LocalDate;
+import java.time.ZoneOffset;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
 
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
@@ -37,6 +45,8 @@ class AppointmentBookingIT {
 
     private static final String PATIENT_EMAIL = "patient@medibook.local";
     private static final String PATIENT_PASSWORD = "password";
+
+    private static final ObjectMapper JSON = new ObjectMapper();
 
     private static WebDriver driver;
     private static WebDriverWait wait;
@@ -298,84 +308,203 @@ class AppointmentBookingIT {
 
     // FIND DOCTOR AND BOOK AVAILABLE SLOT
 
+    /** A doctor shown on the home page and the first date on which they have free slots. */
+    private record DoctorWithSlots(String name, LocalDate date) {
+    }
+
     private String findDoctorWithAvailableSlotAndBook() {
 
         wait.until(ExpectedConditions.visibilityOfElementLocated(DOCTOR_CARDS));
 
-        int doctorCount = driver.findElements(DOCTOR_CARDS).size();
+        // Ask the API which doctor has free slots before opening any dialog,
+        // so the test never opens a doctor whose dialog shows no slots.
+        DoctorWithSlots target = findDoctorWithSlotsViaApi();
 
-        for (int doctorIndex = 0; doctorIndex < doctorCount; doctorIndex++) {
+        System.out.println("Doctor with free slots: " + target.name() + " on " + target.date());
 
-            WebElement doctorCard = driver.findElements(DOCTOR_CARDS).get(doctorIndex);
+        // The home page features only three doctors (which three can change),
+        // so open the full list where every doctor has a card.
+        openAllDoctorsList();
 
-            String doctorName = doctorCard.findElement(By.cssSelector(".doctor-card-info h3")).getText();
+        openDoctorProfile(target.name());
 
-            // Only the card's "View profile" button opens the doctor modal,
-            // so click that button rather than the card itself.
-            WebElement viewProfileButton = doctorCard.findElement(VIEW_PROFILE_BUTTON);
+        System.out.println("Opened profile of " + target.name() + " via View profile button.");
+
+        // The dialog opens on its default date; switch only if the free slots are on another day.
+        if (!target.date().equals(dialogDefaultDate())) {
+            changeAppointmentDate(target.date());
+        }
+
+        wait.until(ExpectedConditions.visibilityOfElementLocated(SLOT_BUTTONS));
+
+        WebElement firstAvailableSlot = driver.findElements(SLOT_BUTTONS).get(0);
+
+        wait.until(ExpectedConditions.elementToBeClickable(firstAvailableSlot));
+
+        firstAvailableSlot.click();
+
+        try {
+            wait.until(ExpectedConditions.invisibilityOfElementLocated(
+                    By.cssSelector(".doctor-modal")));
+        } catch (TimeoutException exception) {
+            String toast = driver.findElements(TOAST).isEmpty() ? "" : driver.findElement(TOAST).getText();
+            throw new AssertionError("Booking with " + target.name() + " on " + target.date()
+                    + " did not complete. Toast: " + toast, exception);
+        }
+
+        return target.name();
+    }
+
+    /** Opens "View all doctors" and waits until the doctor list has finished rendering. */
+    private void openAllDoctorsList() {
+
+        By viewAllDoctors = By.xpath("//a[contains(normalize-space(),'View all doctors')]");
+
+        WebElement link = wait.until(ExpectedConditions.presenceOfElementLocated(viewAllDoctors));
+
+        ((JavascriptExecutor) driver).executeScript("arguments[0].click();", link);
+
+        wait.until(driver -> driver.getCurrentUrl().endsWith("/doctors"));
+
+        By listingCards = By.cssSelector(".listing-grid .doctor-card");
+
+        wait.until(ExpectedConditions.visibilityOfElementLocated(listingCards));
+
+        // Wait until the card count stops changing (the list re-renders after loading).
+        wait.until(driver -> {
+            int before = driver.findElements(listingCards).size();
+            pause(500);
+            return before > 0 && before == driver.findElements(listingCards).size();
+        });
+    }
+
+    /**
+     * Clicks the "View profile" button on the named doctor's card and waits for
+     * the doctor dialog. Retries if a re-render swallowed the click.
+     */
+    private void openDoctorProfile(String doctorName) {
+
+        By card = By.xpath("//div[contains(@class,'listing-grid')]//article[contains(@class,'doctor-card')]"
+                + "[.//div[contains(@class,'doctor-card-info')]/h3[normalize-space()=\"" + doctorName + "\"]]");
+
+        By modal = By.cssSelector(".doctor-modal");
+
+        for (int attempt = 1; attempt <= 3; attempt++) {
+
+            WebElement viewProfileButton = wait.until(ExpectedConditions.presenceOfElementLocated(card))
+                    .findElement(VIEW_PROFILE_BUTTON);
 
             ((JavascriptExecutor) driver).executeScript(
-                    "arguments[0].scrollIntoView({block: 'center'});", viewProfileButton);
+                    "arguments[0].scrollIntoView({block: 'center', behavior: 'instant'});", viewProfileButton);
 
             wait.until(ExpectedConditions.elementToBeClickable(viewProfileButton));
 
             try {
                 viewProfileButton.click();
-            } catch (ElementClickInterceptedException exception) {
-                // A toast can briefly overlap the button; click it via JavaScript.
-                ((JavascriptExecutor) driver).executeScript("arguments[0].click();", viewProfileButton);
+            } catch (ElementClickInterceptedException | org.openqa.selenium.StaleElementReferenceException e) {
+                // A toast overlapped the button or the list re-rendered; click via JavaScript.
+                ((JavascriptExecutor) driver).executeScript(
+                        "arguments[0].click();",
+                        wait.until(ExpectedConditions.presenceOfElementLocated(card)).findElement(VIEW_PROFILE_BUTTON));
             }
 
-            wait.until(ExpectedConditions.visibilityOfElementLocated(
-                    By.cssSelector(".doctor-modal")));
-
-            System.out.println("Opened profile of " + doctorName + " via View profile button.");
-
-            for (int dayOffset = 0; dayOffset < 14; dayOffset++) {
-
-                if (dayOffset > 0) {
-                    changeAppointmentDate(
-                            LocalDate.now().plusDays(dayOffset));
-                }
-
-                waitForAvailabilityResponse();
-
-                var availableSlots = driver.findElements(SLOT_BUTTONS);
-
-                if (!availableSlots.isEmpty()) {
-
-                    WebElement firstAvailableSlot = availableSlots.get(0);
-
-                    wait.until(ExpectedConditions.elementToBeClickable(
-                            firstAvailableSlot));
-
-                    firstAvailableSlot.click();
-
-                    wait.until(ExpectedConditions.invisibilityOfElementLocated(
-                            By.cssSelector(".doctor-modal")));
-
-                    return doctorName;
-                }
-            }
-
-            By closeButton = By.cssSelector(".doctor-modal button[aria-label='Close']");
-
-            if (!driver.findElements(closeButton).isEmpty()) {
-
-                driver.findElement(closeButton).click();
-
-            } else {
-
-                driver.navigate().refresh();
-
-                wait.until(ExpectedConditions.visibilityOfElementLocated(
-                        DOCTOR_CARDS));
+            try {
+                new WebDriverWait(driver, Duration.ofSeconds(5))
+                        .until(ExpectedConditions.visibilityOfElementLocated(modal));
+                return;
+            } catch (TimeoutException notOpenedYet) {
+                System.out.println("Doctor dialog did not open (attempt " + attempt + "), retrying.");
             }
         }
 
+        throw new AssertionError("Could not open the profile dialog for " + doctorName);
+    }
+
+    private static void pause(long millis) {
+        try {
+            Thread.sleep(millis);
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+        }
+    }
+
+    /** Same default date the UI uses when the doctor dialog opens (tomorrow, UTC). */
+    private static LocalDate dialogDefaultDate() {
+        return LocalDate.now(ZoneOffset.UTC).plusDays(1);
+    }
+
+    /**
+     * Returns the doctor with free slots on the earliest date, starting from the
+     * dialog's default date, so the dialog normally opens straight onto free slots.
+     */
+    private DoctorWithSlots findDoctorWithSlotsViaApi() {
+
+        try {
+            HttpClient client = HttpClient.newBuilder()
+                    .version(HttpClient.Version.HTTP_1_1)
+                    .connectTimeout(Duration.ofSeconds(5)).build();
+
+            String apiBase = detectApiBase();
+
+            System.out.println("Reading availability from " + apiBase);
+
+            JsonNode doctors = getJson(client, apiBase + "/doctors");
+
+            for (int dayOffset = 0; dayOffset < 14; dayOffset++) {
+
+                LocalDate date = dialogDefaultDate().plusDays(dayOffset);
+
+                for (JsonNode doctor : doctors) {
+
+                    JsonNode slots = getJson(client, apiBase + "/doctors/"
+                            + doctor.get("id").asLong() + "/availability?date=" + date);
+
+                    if (slots.isArray() && !slots.isEmpty()) {
+                        return new DoctorWithSlots(doctor.get("name").asText(), date);
+                    }
+                }
+            }
+
+        } catch (Exception exception) {
+            throw new AssertionError("Could not read doctor availability from the API.", exception);
+        }
+
         throw new AssertionError(
-                "No available appointment slot was found for displayed doctors "
-                        + "within the next 14 days.");
+                "No doctor has an available appointment slot within the next 14 days.");
+    }
+
+    /**
+     * The UI may call the API through the Vite proxy (/api) or directly
+     * (VITE_API_URL), so read the base URL from the page's own doctor request.
+     * Override with -Dmedibook.apiUrl=http://host:port/api if needed.
+     */
+    private String detectApiBase() {
+
+        String configured = System.getProperty("medibook.apiUrl");
+
+        if (configured != null && !configured.isBlank()) {
+            return configured.replaceAll("/+$", "");
+        }
+
+        Object detected = ((JavascriptExecutor) driver).executeScript(
+                "const entry = performance.getEntriesByType('resource')"
+                        + ".map(e => e.name.split('?')[0]).find(n => n.endsWith('/doctors'));"
+                        + "return entry ? entry.slice(0, -'/doctors'.length) : null;");
+
+        return detected != null ? detected.toString() : BASE_URL + "/api";
+    }
+
+    private static JsonNode getJson(HttpClient client, String url) throws Exception {
+
+        HttpResponse<String> response = client.send(
+                HttpRequest.newBuilder(URI.create(url)).timeout(Duration.ofSeconds(10)).GET().build(),
+                HttpResponse.BodyHandlers.ofString());
+
+        if (response.statusCode() != 200) {
+            throw new IllegalStateException("GET " + url + " returned " + response.statusCode());
+        }
+
+        return JSON.readTree(response.body());
     }
 
     // CHANGE APPOINTMENT DATE
@@ -393,16 +522,5 @@ class AppointmentBookingIT {
                         + "input.dispatchEvent(new Event('change', { bubbles: true }));",
                 dateInput,
                 date.toString());
-    }
-
-    // WAIT FOR APPOINTMENT AVAILABILITY RESPONSE
-
-    private void waitForAvailabilityResponse() {
-
-        wait.until(driver -> !driver.findElements(SLOT_BUTTONS).isEmpty()
-                || !driver.findElements(
-                        By.cssSelector(
-                                ".doctor-modal .slots-empty:not([role='status'])"))
-                        .isEmpty());
     }
 }
