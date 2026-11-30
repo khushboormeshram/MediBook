@@ -1,0 +1,42 @@
+server:
+  port: ${SERVER_PORT:8081}
+  error:
+    include-message: never
+spring:
+  datasource:
+    url: ${DATABASE_URL:jdbc:postgresql://localhost:5432/medibook}
+    username: ${DATABASE_USER:medibook}
+    password: ${DATABASE_PASSWORD:medibook}
+  jpa:
+    hibernate:
+      ddl-auto: validate
+    open-in-view: false
+    properties:
+      hibernate.jdbc.time_zone: UTC
+  flyway:
+    enabled: true
+  jackson:
+    time-zone: UTC
+  mail:
+    host: ${SMTP_HOST:}
+    port: ${SMTP_PORT:587}
+    username: ${SMTP_USER:}
+    password: ${SMTP_PASSWORD:}
+    properties:
+      mail.smtp.auth: true
+      mail.smtp.starttls.enable: true
+medibook:
+  jwt-secret: ${JWT_SECRET:dev-only-change-me-at-least-32-characters-long}
+  frontend-origin: ${FRONTEND_ORIGIN:http://localhost:5173}
+  cancellation-hours: ${CANCELLATION_HOURS:24}
+  timezone: ${TIMEZONE:Asia/Kolkata}
+  email:
+    enabled: ${EMAIL_ENABLED:false}
+    from: ${EMAIL_FROM:no-reply@medibook.local}
+management:
+  health:
+    mail:
+      enabled: false
+springdoc:
+  swagger-ui:
+    path: /swagger-ui.html
