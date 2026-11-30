@@ -51,6 +51,8 @@ The V4 migration adds five more verified doctors with profiles and weekly schedu
 | Dr. Vikram Singh | `dr.vikram@medibook.local` | ENT | Delhi | Mon, Fri 09:00-12:00; Wed 14:00-18:00 |
 | Dr. Sneha Deshpande | `dr.sneha@medibook.local` | Gynecology | Nagpur | Tue, Fri 11:00-15:00; Wed 09:00-13:00; Sat 14:00-18:00 |
 
+The V6 migration then gives every doctor working hours on all seven days: any day without hours gets 09:00-18:00 (30-minute slots, 13:00-14:00 lunch break), so every doctor has free slots every day.
+
 These accounts are only for local demonstrations. Replace or remove them before any shared deployment.
 
 ## Run without Docker
